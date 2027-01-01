@@ -26,6 +26,7 @@ from carboniq.emission_factors import (
     SHOPPING_HABITS,
 )
 from carboniq.report_export import build_action_plan_pdf, build_action_plan_text
+from carboniq.storage import clear_history, init_db, load_history, save_assessment
 from carboniq.styles import get_theme_css
 
 FAVICON_PATH = Path(__file__).parent / "assets" / "favicon.png"
@@ -488,6 +489,7 @@ def render_wizard(live_result: dict) -> None:
                 else:
                     if st.button("View Dashboard →", type="primary", width="stretch", key="wiz_done"):
                         st.session_state.view = "dashboard"
+                        save_assessment(form, live_result)
                         if st.session_state.api_key.strip():
                             try:
                                 st.session_state.ai_plan = generate_ai_recommendations(
@@ -1036,6 +1038,9 @@ def render_dashboard(result: dict) -> None:
         )
 
     st.write("")
+    render_history_section(form, result, st.session_state.dark_mode)
+
+    st.write("")
     with st.expander("Methodology, Equations & Emission Sources (IPCC / DEFRA / CEA)"):
         st.markdown(
             """
@@ -1047,6 +1052,77 @@ def render_dashboard(result: dict) -> None:
 - **Offset & Benchmarks:** `1 mature tree ≈ 21.77 kg CO₂e/yr` | India Avg `2.0 t/yr` | Global Avg `4.7 t/yr` | Paris 2050 Target `2.0 t/yr`.
             """
         )
+
+
+def render_history_section(form: dict, result: dict, dark_mode: bool) -> None:
+    """Display SQLite-backed assessment history and trend chart (Phoenix-00777 backend)."""
+    with st.container(border=True):
+        h_col, save_col, clr_col = st.columns([5.8, 2.2, 2.0], vertical_alignment="center")
+        with h_col:
+            st.markdown(
+                """
+                <div class="ciq-eyebrow">SQLite Backend Persistence</div>
+                <h3 style="margin:0;font-size:1.2rem;">Saved Assessment History &amp; Trend</h3>
+                """,
+                unsafe_allow_html=True,
+            )
+        with save_col:
+            if st.button("Save Snapshot", type="primary", width="stretch", key="save_hist_btn"):
+                save_assessment(form, result)
+                st.rerun()
+        with clr_col:
+            if st.button("Clear History", width="stretch", key="clear_hist_btn"):
+                clear_history()
+                st.rerun()
+
+        history_df = load_history()
+        if history_df.empty:
+            st.caption("No saved assessments yet. Click **Save Snapshot** to record your current footprint.")
+            return
+
+        display_df = history_df.rename(
+            columns={
+                "id": "Run #",
+                "created_at": "Timestamp (UTC)",
+                "total_t": "Annual CO₂e (t)",
+                "rating": "Grade",
+            }
+        )
+
+        if len(history_df) >= 2:
+            t_col, c_col = st.columns([5, 5], gap="large")
+            with t_col:
+                st.dataframe(display_df, width="stretch", hide_index=True, height=220)
+            with c_col:
+                ordered = history_df.sort_values("id")
+                text_color = "#F3F4F1" if dark_mode else "#111827"
+                grid_color = "rgba(156,163,158,0.16)" if dark_mode else "rgba(17,24,39,0.08)"
+                accent = "#10B981" if dark_mode else "#0F766E"
+                trend = go.Figure(
+                    data=[
+                        go.Scatter(
+                            x=[f"Run #{i}" for i in ordered["id"]],
+                            y=ordered["total_t"],
+                            mode="lines+markers+text",
+                            text=[f"{v:.2f}t" for v in ordered["total_t"]],
+                            textposition="top center",
+                            line=dict(color=accent, width=2.5),
+                            marker=dict(size=8, color=accent),
+                        )
+                    ]
+                )
+                trend.update_layout(
+                    height=220,
+                    margin=dict(t=24, b=16, l=24, r=12),
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    font=dict(color=text_color, family="Inter, sans-serif"),
+                    yaxis=dict(title="t CO₂e/yr", gridcolor=grid_color, zeroline=False),
+                    xaxis=dict(showgrid=False),
+                )
+                st.plotly_chart(trend, width="stretch", theme=None, config={"displayModeBar": False})
+        else:
+            st.dataframe(display_df, width="stretch", hide_index=True, height=140)
 
 
 def render_footer() -> None:
@@ -1062,6 +1138,7 @@ def render_footer() -> None:
 
 
 def main() -> None:
+    init_db()
     init_state()
     st.markdown(get_theme_css(st.session_state.dark_mode), unsafe_allow_html=True)
     render_topbar()
