@@ -36,6 +36,18 @@ COMMUTE_MODES = {
         "factor_kg_per_km": 0.045,
         "description": "Metro, city bus, or commuter rail",
     },
+    "auto_rickshaw": {
+        "id": "auto_rickshaw",
+        "label": "Auto-Rickshaw",
+        "factor_kg_per_km": 0.110,
+        "description": "Shared or metered three-wheeler",
+    },
+    "cab_rideshare": {
+        "id": "cab_rideshare",
+        "label": "Cab / Rideshare",
+        "factor_kg_per_km": 0.185,
+        "description": "App-based taxi or ride-hailing",
+    },
     "walk_cycle": {
         "id": "walk_cycle",
         "label": "Walk / Cycle",

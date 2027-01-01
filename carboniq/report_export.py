@@ -1,10 +1,188 @@
-"""Printable HTML (PDF-ready) and plain-text Action Plan generators."""
+"""PDF, printable HTML, and plain-text Action Plan generators."""
 
 from datetime import datetime
 from html import escape
 from typing import Any, Dict
 
+from fpdf import FPDF
+
 from .emission_factors import COMMUTE_MODES, COOKING_FUELS, DIET_TYPES, RENEWABLE_OPTIONS
+
+
+def _pdf_safe(text: Any) -> str:
+    """Sanitize Unicode symbols for core PDF Helvetica font compatibility."""
+    s = str(text or "")
+    replacements = {
+        "₹": "INR ",
+        "₂": "2",
+        "—": "--",
+        "–": "-",
+        "•": "-",
+        "·": "|",
+        "→": "->",
+        "←": "<-",
+        "≤": "<=",
+        "≥": ">=",
+        "“": '"',
+        "”": '"',
+        "’": "'",
+    }
+    for src, dst in replacements.items():
+        s = s.replace(src, dst)
+    return s.encode("latin-1", errors="replace").decode("latin-1")
+
+
+def build_action_plan_pdf(
+    form_data: Dict[str, Any],
+    result: Dict[str, Any],
+    simulated: Dict[str, Any],
+    ai_plan: Dict[str, Any],
+    unit_system: str,
+) -> bytes:
+    date_str = datetime.now().strftime("%B %d, %Y")
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_margins(14, 14, 14)
+    pdf.set_auto_page_break(auto=True, margin=14)
+    pdf.add_page()
+
+    # Header bar
+    pdf.set_fill_color(15, 118, 110)
+    pdf.rect(0, 0, 210, 26, style="F")
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 17)
+    pdf.set_xy(14, 6)
+    pdf.cell(125, 8, "CarbonIQ - Personal Carbon Action Plan")
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_xy(14, 15)
+    unit_lbl = "Imperial (mi)" if unit_system == "imperial" else "Metric (km)"
+    pdf.cell(125, 5, _pdf_safe(f"Generated {date_str} | Units: {unit_lbl}"))
+
+    pdf.set_xy(145, 6)
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.cell(51, 5, "SUSTAINABILITY GRADE", align="R")
+    pdf.set_xy(145, 12)
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(51, 8, _pdf_safe(f"{result['rating']['grade']} ({result['rating']['label']})"), align="R")
+
+    pdf.set_y(32)
+    pdf.set_text_color(17, 24, 39)
+
+    # KPI Summary Row
+    kpis = [
+        ("ANNUAL CO2e", f"{result['total_annual_tons']:.2f} t/yr", f"{round(result['total_annual_kg']):,} kg/yr"),
+        ("MONTHLY AVG", f"{round(result['total_monthly_kg']):,} kg", "vs 2.0 t/yr Paris"),
+        ("TREES OFFSET", f"{result['trees_needed']:,} trees", "mature trees/yr"),
+        ("TOP DRIVER", _pdf_safe(result["top_category_label"]), f"{round(result['breakdown'][result['top_category']]):,} kg/yr"),
+    ]
+    start_x = 14
+    card_w = 43.5
+    for idx, (lbl, val, sub) in enumerate(kpis):
+        x = start_x + idx * (card_w + 2.5)
+        pdf.set_draw_color(209, 213, 219)
+        pdf.set_fill_color(249, 250, 251)
+        pdf.rect(x, 32, card_w, 22, style="DF")
+        pdf.set_xy(x + 2.5, 34)
+        pdf.set_font("Helvetica", "B", 7.5)
+        pdf.set_text_color(107, 114, 128)
+        pdf.cell(card_w - 5, 4, lbl)
+        pdf.set_xy(x + 2.5, 39)
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(17, 24, 39)
+        pdf.cell(card_w - 5, 6, val)
+        pdf.set_xy(x + 2.5, 46)
+        pdf.set_font("Helvetica", "", 7.5)
+        pdf.set_text_color(75, 85, 99)
+        pdf.cell(card_w - 5, 4, sub)
+
+    pdf.set_y(60)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(15, 118, 110)
+    pdf.cell(0, 7, "Category Breakdown & Profile", ln=True)
+
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.set_text_color(31, 41, 55)
+    for item in result["category_items"]:
+        pdf.cell(75, 6, _pdf_safe(f"- {item['name']}"))
+        pdf.cell(45, 6, _pdf_safe(f"{round(item['annual_kg']):,} kg/yr"), align="R")
+        pdf.cell(25, 6, _pdf_safe(f"{item['percentage']:.1f}%"), align="R", ln=True)
+
+    commute_lbl = COMMUTE_MODES.get(form_data.get("commute_mode"), COMMUTE_MODES["petrol_car"])["label"]
+    solar_lbl = RENEWABLE_OPTIONS.get(form_data.get("renewable_energy"), RENEWABLE_OPTIONS["none"])["label"]
+    cook_lbl = COOKING_FUELS.get(form_data.get("cooking_fuel"), COOKING_FUELS["lpg"])["label"]
+    diet_lbl = DIET_TYPES.get(form_data.get("diet_type"), DIET_TYPES["average_omnivore"])["label"]
+    pdf.ln(2)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(75, 85, 99)
+    pdf.set_x(14)
+    pdf.multi_cell(
+        182,
+        5,
+        _pdf_safe(
+            f"Profile: {commute_lbl} ({round(result['weekly_km']):,} km/wk) | "
+            f"Flights: {form_data.get('short_haul_flights')} short, {form_data.get('long_haul_flights')} long | "
+            f"Power: ~{round(result['estimated_monthly_kwh']):,} kWh/mo ({solar_lbl}) | "
+            f"Cooking: {cook_lbl} | Diet: {diet_lbl}"
+        ),
+    )
+
+    if simulated["saved_annual_kg"] > 1:
+        pdf.ln(3)
+        pdf.set_fill_color(236, 253, 245)
+        pdf.set_draw_color(15, 118, 110)
+        y_box = pdf.get_y()
+        pdf.rect(14, y_box, 182, 14, style="DF")
+        pdf.set_xy(17, y_box + 2.5)
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_text_color(15, 118, 110)
+        pdf.cell(0, 4, "What-If Simulation Target", ln=True)
+        pdf.set_x(17)
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_text_color(17, 24, 39)
+        pdf.cell(
+            0,
+            5,
+            _pdf_safe(
+                f"Projected savings: -{round(simulated['saved_annual_kg']):,} kg/yr ({simulated['saved_pct']:.1f}%) "
+                f"-> New footprint: {simulated['projected_annual_tons']:.2f} t/yr (Grade {simulated['projected_rating']['grade']})"
+            ),
+        )
+        pdf.set_y(y_box + 17)
+
+    pdf.set_x(14)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(15, 118, 110)
+    pdf.cell(182, 7, "Personalized Reduction Roadmap", ln=True)
+    pdf.set_x(14)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(55, 65, 81)
+    pdf.multi_cell(182, 5, _pdf_safe(ai_plan.get("summary", "")))
+    pdf.ln(2)
+
+    for rec in ai_plan.get("recommendations", []):
+        pdf.set_x(14)
+        pdf.set_draw_color(209, 213, 219)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(17, 24, 39)
+        pdf.cell(122, 6, _pdf_safe(f"[{rec['tier']}] {rec['title']}"))
+        pdf.set_text_color(15, 118, 110)
+        pdf.cell(
+            60,
+            6,
+            _pdf_safe(f"-{round(float(rec['annual_co2_saved_kg'])):,} kg/yr | {rec['annual_financial_saved']}/yr"),
+            align="R",
+            ln=True,
+        )
+        pdf.set_x(14)
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_text_color(75, 85, 99)
+        pdf.multi_cell(182, 4.5, _pdf_safe(rec["description"]))
+        pdf.set_x(14)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.set_text_color(31, 41, 55)
+        pdf.multi_cell(182, 4.5, _pdf_safe(f"Next Step: {rec['action_step']}"))
+        pdf.ln(2.5)
+
+    return bytes(pdf.output())
 
 
 def build_action_plan_html(

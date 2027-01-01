@@ -1,6 +1,7 @@
 """CarbonIQ – Personal Carbon Footprint Predictor & AI Coach (Streamlit App)."""
 
 from html import escape
+from pathlib import Path
 
 import plotly.graph_objects as go
 import streamlit as st
@@ -24,12 +25,14 @@ from carboniq.emission_factors import (
     RENEWABLE_OPTIONS,
     SHOPPING_HABITS,
 )
-from carboniq.report_export import build_action_plan_html, build_action_plan_text
+from carboniq.report_export import build_action_plan_pdf, build_action_plan_text
 from carboniq.styles import get_theme_css
+
+FAVICON_PATH = Path(__file__).parent / "assets" / "favicon.png"
 
 st.set_page_config(
     page_title="CarbonIQ — Carbon Footprint Predictor & AI Coach",
-    page_icon="🌿",
+    page_icon=str(FAVICON_PATH) if FAVICON_PATH.exists() else None,
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -77,7 +80,7 @@ def apply_preset(preset_data: dict) -> None:
 
 def switch_unit(next_unit: str) -> None:
     cur = st.session_state.unit_system
-    if next_unit == cur:
+    if not next_unit or next_unit == cur:
         return
     st.session_state.form_data["weekly_distance"] = convert_distance(
         st.session_state.form_data["weekly_distance"], cur, next_unit
@@ -88,7 +91,7 @@ def switch_unit(next_unit: str) -> None:
 
 def switch_currency(next_currency: str) -> None:
     cur = st.session_state.currency
-    if next_currency == cur:
+    if not next_currency or next_currency == cur:
         return
     prev_tariff = ELECTRICITY_CONSTANTS["tariff_per_kwh"][cur]
     next_tariff = ELECTRICITY_CONSTANTS["tariff_per_kwh"][next_currency]
@@ -111,46 +114,54 @@ def reset_all() -> None:
 
 
 def render_topbar() -> None:
-    brand_col, unit_col, curr_col, theme_col = st.columns([5.2, 1.7, 1.7, 1.4], vertical_alignment="center")
+    ver = st.session_state.form_version
+    brand_col, unit_col, curr_col, theme_col = st.columns(
+        [5.3, 1.5, 1.8, 1.4], vertical_alignment="center"
+    )
     with brand_col:
         st.markdown(
             """
-            <div style="display:flex;align-items:baseline;gap:0.65rem;">
-              <span style="font-size:1.35rem;font-weight:700;letter-spacing:-0.03em;">
-                Carbon<span style="color:var(--ciq-accent);">IQ</span>
-              </span>
-              <span class="ciq-muted" style="font-size:0.82rem;">
-                Personal Carbon Footprint Predictor &amp; AI Coach
-              </span>
+            <div style="display:flex;align-items:center;gap:0.7rem;">
+              <svg width="28" height="28" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <rect x="2" y="2" width="60" height="60" rx="14" fill="var(--ciq-accent)"/>
+                <path d="M44 21C38.8 15.8 30.2 15.8 24 21C17.8 26.2 17.8 37.8 24 43C30.2 48.2 38.8 48.2 44 43" stroke="var(--ciq-accent-text)" stroke-width="6" stroke-linecap="round"/>
+                <circle cx="33" cy="32" r="5" fill="var(--ciq-accent-text)"/>
+              </svg>
+              <div>
+                <div style="font-size:1.28rem;font-weight:700;letter-spacing:-0.03em;line-height:1.1;">
+                  Carbon<span style="color:var(--ciq-accent);">IQ</span>
+                </div>
+                <div class="ciq-muted" style="font-size:0.76rem;line-height:1.2;">
+                  Personal Carbon Predictor &amp; AI Coach
+                </div>
+              </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
     with unit_col:
-        unit_choice = st.radio(
+        unit_choice = st.segmented_control(
             "Unit",
             options=["metric", "imperial"],
             format_func=lambda x: "km" if x == "metric" else "mi",
-            index=0 if st.session_state.unit_system == "metric" else 1,
-            horizontal=True,
+            default=st.session_state.unit_system,
             label_visibility="collapsed",
-            key="top_unit_radio",
+            key=f"top_unit_seg_{ver}",
         )
-        if unit_choice != st.session_state.unit_system:
+        if unit_choice and unit_choice != st.session_state.unit_system:
             switch_unit(unit_choice)
             st.rerun()
 
     with curr_col:
-        curr_choice = st.radio(
+        curr_choice = st.segmented_control(
             "Currency",
             options=["INR", "USD"],
             format_func=lambda x: "₹ INR" if x == "INR" else "$ USD",
-            index=0 if st.session_state.currency == "INR" else 1,
-            horizontal=True,
+            default=st.session_state.currency,
             label_visibility="collapsed",
-            key="top_curr_radio",
+            key=f"top_curr_seg_{ver}",
         )
-        if curr_choice != st.session_state.currency:
+        if curr_choice and curr_choice != st.session_state.currency:
             switch_currency(curr_choice)
             st.rerun()
 
@@ -228,11 +239,11 @@ def render_wizard(live_result: dict) -> None:
 
     st.markdown(
         """
-        <div style="margin-bottom:1.25rem;">
+        <div style="margin-bottom:1.15rem;">
           <div class="ciq-eyebrow">3-Step Carbon Diagnostic</div>
-          <h1 style="margin:0;font-size:1.9rem;font-weight:700;">Measure your annual carbon footprint.</h1>
-          <p class="ciq-muted" style="margin:0.35rem 0 0;font-size:0.95rem;">
-            Enter your weekly travel, home energy, and lifestyle profile. Watch the live ledger update in real time.
+          <h1 style="margin:0;font-size:1.85rem;font-weight:700;">Measure your annual carbon footprint.</h1>
+          <p class="ciq-muted" style="margin:0.32rem 0 0;font-size:0.94rem;">
+            Select your commute, home energy, and lifestyle profile. Watch the live ledger update in real time.
           </p>
         </div>
         """,
@@ -242,7 +253,10 @@ def render_wizard(live_result: dict) -> None:
     # Quick-fill presets bar
     preset_cols = st.columns([1.4, 1.4, 1.4, 1.4, 4.4], vertical_alignment="center")
     with preset_cols[0]:
-        st.markdown('<span class="ciq-muted" style="font-size:0.8rem;font-weight:600;">Sample profiles:</span>', unsafe_allow_html=True)
+        st.markdown(
+            '<span class="ciq-muted" style="font-size:0.8rem;font-weight:600;">Sample profiles:</span>',
+            unsafe_allow_html=True,
+        )
     for idx, (pname, pdata) in enumerate(QUICK_PRESETS.items(), start=1):
         with preset_cols[idx]:
             if st.button(pname, key=f"preset_{pname}", width="stretch"):
@@ -254,7 +268,6 @@ def render_wizard(live_result: dict) -> None:
 
     with main_col:
         with st.container(border=True):
-            # Step Tabs & Progress
             step_labels = {1: "01 Transportation", 2: "02 Home & Utilities", 3: "03 Lifestyle & Diet"}
             s_cols = st.columns(3)
             for s_num, s_lbl in step_labels.items():
@@ -279,16 +292,35 @@ def render_wizard(live_result: dict) -> None:
             if step == 1:
                 st.markdown("#### 1. Primary Commute Mode")
                 mode_keys = list(COMMUTE_MODES.keys())
-                cur_idx = mode_keys.index(form["commute_mode"]) if form["commute_mode"] in mode_keys else 0
-                selected_mode = st.radio(
-                    "Primary Commute Mode",
-                    options=mode_keys,
-                    index=cur_idx,
-                    format_func=lambda k: f"{COMMUTE_MODES[k]['label']} ({COMMUTE_MODES[k]['factor_kg_per_km']:.3f} kg CO₂e/km)",
-                    label_visibility="collapsed",
-                    key=f"w_commute_{ver}",
-                )
-                form["commute_mode"] = selected_mode
+                # Render crisp 4x2 interactive tile grid
+                for row_start in (0, 4):
+                    row_cols = st.columns(4, gap="small")
+                    for offset in range(4):
+                        idx = row_start + offset
+                        if idx >= len(mode_keys):
+                            continue
+                        m_key = mode_keys[idx]
+                        m_info = COMMUTE_MODES[m_key]
+                        is_sel = form["commute_mode"] == m_key
+                        factor_display = (
+                            f"{m_info['factor_kg_per_km'] * 1.60934:.3f} kg/mi"
+                            if unit == "imperial"
+                            else f"{m_info['factor_kg_per_km']:.3f} kg/km"
+                        )
+                        tile_lbl = f"{m_info['label']}\n{factor_display}"
+                        with row_cols[offset]:
+                            if st.button(
+                                tile_lbl,
+                                key=f"tile_commute_{m_key}_{ver}",
+                                type="primary" if is_sel else "secondary",
+                                width="stretch",
+                                help=m_info["description"],
+                            ):
+                                form["commute_mode"] = m_key
+                                st.rerun()
+
+                active_mode = COMMUTE_MODES.get(form["commute_mode"], COMMUTE_MODES["petrol_car"])
+                st.caption(f"Selected: **{active_mode['label']}** — {active_mode['description']}")
 
                 st.markdown(f"#### 2. Weekly Commute & Local Travel Distance ({dist_unit})")
                 dist_val = st.slider(
@@ -324,17 +356,20 @@ def render_wizard(live_result: dict) -> None:
 
             elif step == 2:
                 st.markdown("#### 1. Monthly Electricity Consumption")
-                input_mode = st.radio(
+                input_mode = st.segmented_control(
                     "Electricity input method",
                     options=["kwh", "bill"],
-                    index=0 if form["electricity_input_mode"] == "kwh" else 1,
-                    format_func=lambda m: "Meter Units (kWh)" if m == "kwh" else f"Monthly Bill ({'₹' if currency == 'INR' else '$'})",
-                    horizontal=True,
+                    default=form["electricity_input_mode"],
+                    format_func=lambda m: "Meter Units (kWh)"
+                    if m == "kwh"
+                    else f"Monthly Bill ({'₹' if currency == 'INR' else '$'})",
+                    label_visibility="collapsed",
                     key=f"w_elec_mode_{ver}",
                 )
-                form["electricity_input_mode"] = input_mode
+                if input_mode:
+                    form["electricity_input_mode"] = input_mode
 
-                if input_mode == "kwh":
+                if form["electricity_input_mode"] == "kwh":
                     form["monthly_kwh"] = st.slider(
                         "Monthly electricity (kWh / month)",
                         min_value=0,
@@ -361,60 +396,83 @@ def render_wizard(live_result: dict) -> None:
 
                 st.markdown("#### 2. Primary Cooking Fuel")
                 cook_keys = list(COOKING_FUELS.keys())
-                form["cooking_fuel"] = st.radio(
+                cook_choice = st.segmented_control(
                     "Primary cooking fuel",
                     options=cook_keys,
-                    index=cook_keys.index(form["cooking_fuel"]),
-                    format_func=lambda k: f"{COOKING_FUELS[k]['label']} — {COOKING_FUELS[k]['description']}",
+                    default=form["cooking_fuel"],
+                    format_func=lambda k: COOKING_FUELS[k]["label"],
                     label_visibility="collapsed",
                     key=f"w_cook_{ver}",
                 )
+                if cook_choice:
+                    form["cooking_fuel"] = cook_choice
+                st.caption(COOKING_FUELS[form["cooking_fuel"]]["description"])
 
                 st.markdown("#### 3. Renewable Energy Usage")
                 ren_keys = list(RENEWABLE_OPTIONS.keys())
-                form["renewable_energy"] = st.radio(
+                ren_choice = st.segmented_control(
                     "Renewable energy",
                     options=ren_keys,
-                    index=ren_keys.index(form["renewable_energy"]),
-                    format_func=lambda k: f"{RENEWABLE_OPTIONS[k]['label']} — {RENEWABLE_OPTIONS[k]['description']}",
+                    default=form["renewable_energy"],
+                    format_func=lambda k: RENEWABLE_OPTIONS[k]["label"],
                     label_visibility="collapsed",
                     key=f"w_ren_{ver}",
                 )
+                if ren_choice:
+                    form["renewable_energy"] = ren_choice
+                st.caption(RENEWABLE_OPTIONS[form["renewable_energy"]]["description"])
 
             else:
                 st.markdown("#### 1. Diet Type")
                 diet_keys = list(DIET_TYPES.keys())
-                form["diet_type"] = st.radio(
-                    "Diet type",
-                    options=diet_keys,
-                    index=diet_keys.index(form["diet_type"]),
-                    format_func=lambda k: f"{DIET_TYPES[k]['label']} ({DIET_TYPES[k]['annual_kg_co2']/1000:.2f} t/yr) — {DIET_TYPES[k]['description']}",
-                    label_visibility="collapsed",
-                    key=f"w_diet_{ver}",
+                d_row = st.columns(2, gap="small")
+                d_row2 = st.columns(2, gap="small")
+                diet_slots = [d_row[0], d_row[1], d_row2[0], d_row2[1]]
+                for idx, d_key in enumerate(diet_keys):
+                    d_info = DIET_TYPES[d_key]
+                    is_sel = form["diet_type"] == d_key
+                    lbl = f"{d_info['label']}\n{d_info['annual_kg_co2']/1000:.2f} t/yr"
+                    with diet_slots[idx]:
+                        if st.button(
+                            lbl,
+                            key=f"tile_diet_{d_key}_{ver}",
+                            type="primary" if is_sel else "secondary",
+                            width="stretch",
+                            help=d_info["description"],
+                        ):
+                            form["diet_type"] = d_key
+                            st.rerun()
+                st.caption(
+                    f"Selected: **{DIET_TYPES[form['diet_type']]['label']}** — {DIET_TYPES[form['diet_type']]['description']}"
                 )
 
                 st.markdown("#### 2. Weekly Food Waste Level")
                 waste_keys = list(FOOD_WASTE_LEVELS.keys())
-                form["food_waste"] = st.radio(
+                waste_choice = st.segmented_control(
                     "Food waste",
                     options=waste_keys,
-                    index=waste_keys.index(form["food_waste"]),
-                    format_func=lambda k: f"{FOOD_WASTE_LEVELS[k]['label']} — {FOOD_WASTE_LEVELS[k]['description']}",
-                    horizontal=False,
+                    default=form["food_waste"],
+                    format_func=lambda k: FOOD_WASTE_LEVELS[k]["label"],
                     label_visibility="collapsed",
                     key=f"w_waste_{ver}",
                 )
+                if waste_choice:
+                    form["food_waste"] = waste_choice
+                st.caption(FOOD_WASTE_LEVELS[form["food_waste"]]["description"])
 
                 st.markdown("#### 3. Monthly Shopping Habits (Clothes & Electronics)")
                 shop_keys = list(SHOPPING_HABITS.keys())
-                form["shopping_habit"] = st.radio(
+                shop_choice = st.segmented_control(
                     "Shopping habits",
                     options=shop_keys,
-                    index=shop_keys.index(form["shopping_habit"]),
-                    format_func=lambda k: f"{SHOPPING_HABITS[k]['label']} — {SHOPPING_HABITS[k]['description']}",
+                    default=form["shopping_habit"],
+                    format_func=lambda k: SHOPPING_HABITS[k]["label"],
                     label_visibility="collapsed",
                     key=f"w_shop_{ver}",
                 )
+                if shop_choice:
+                    form["shopping_habit"] = shop_choice
+                st.caption(SHOPPING_HABITS[form["shopping_habit"]]["description"])
 
             st.markdown('<div class="ciq-divider"></div>', unsafe_allow_html=True)
             nav_left, _, nav_right = st.columns([2.2, 5.2, 2.6])
@@ -442,15 +500,111 @@ def render_wizard(live_result: dict) -> None:
                                 st.session_state.ai_error = ""
                             except Exception as exc:
                                 st.session_state.ai_error = str(exc)
-                                st.session_state.ai_plan = generate_fallback_recommendations(form, live_result, currency)
+                                st.session_state.ai_plan = generate_fallback_recommendations(
+                                    form, live_result, currency
+                                )
                         else:
-                            st.session_state.ai_plan = generate_fallback_recommendations(form, live_result, currency)
+                            st.session_state.ai_plan = generate_fallback_recommendations(
+                                form, live_result, currency
+                            )
                         st.rerun()
 
     with ledger_col:
-        # Recalculate with current step's latest widget values
         latest_res = calculate_carbon_footprint(form, unit, currency)
         render_live_ledger(latest_res)
+
+
+def render_carbon_ruler(result: dict, simulated: dict) -> None:
+    """Render an editorial linear gauge from 0t to 10t showing Paris, Global, and User pins."""
+    max_scale = max(10.0, result["total_annual_tons"] * 1.12)
+    pct_of = lambda tons: min(97.0, max(3.0, (tons / max_scale) * 100.0))
+
+    paris_pct = pct_of(2.0)
+    global_pct = pct_of(4.7)
+    user_pct = pct_of(result["total_annual_tons"])
+    has_sim = simulated["saved_annual_kg"] > 1
+    sim_pct = pct_of(simulated["projected_annual_tons"])
+
+    sim_pin = ""
+    if has_sim:
+        sim_pin = f"""
+        <div class="ciq-ruler-pin" style="left:{sim_pct:.1f}%;">
+          <div class="ciq-ruler-lbl-top" style="border-color:var(--ciq-accent);color:var(--ciq-accent);">
+            Simulated {simulated['projected_annual_tons']:.2f}t
+          </div>
+          <div class="ciq-ruler-dot" style="background:var(--ciq-accent);"></div>
+        </div>
+        """
+
+    st.markdown(
+        f"""
+        <div class="ciq-card-tight" style="margin-bottom:1rem;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.4rem;">
+            <div>
+              <div class="ciq-eyebrow" style="margin-bottom:0.1rem;">Position Scale (0 – {max_scale:.0f} tons/yr)</div>
+              <div style="font-weight:700;font-size:0.98rem;">Where You Stand vs. Global Benchmarks</div>
+            </div>
+            <span class="ciq-muted ciq-mono" style="font-size:0.78rem;">
+              vs Global Avg: {'+' if result['comparisons']['vs_global_pct'] > 0 else ''}{result['comparisons']['vs_global_pct']:.0f}%
+            </span>
+          </div>
+          <div class="ciq-ruler-track">
+            <div class="ciq-ruler-pin" style="left:{paris_pct:.1f}%;">
+              <div class="ciq-ruler-dot" style="background:#0F766E;"></div>
+              <div class="ciq-ruler-lbl ciq-mono">Paris / India 2.0t</div>
+            </div>
+            <div class="ciq-ruler-pin" style="left:{global_pct:.1f}%;">
+              <div class="ciq-ruler-dot" style="background:#D97706;"></div>
+              <div class="ciq-ruler-lbl ciq-mono">Global 4.7t</div>
+            </div>
+            <div class="ciq-ruler-pin" style="left:{user_pct:.1f}%;">
+              <div class="ciq-ruler-lbl-top">You: {result['total_annual_tons']:.2f}t</div>
+              <div class="ciq-ruler-dot" style="background:{result['rating']['color']};"></div>
+            </div>
+            {sim_pin}
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_subdriver_strip(result: dict) -> None:
+    sub = result["sub_breakdown"]
+    total = result["total_annual_kg"] if result["total_annual_kg"] > 0 else 1.0
+    drivers = [
+        ("Road Commute", sub["commute_annual_kg"], "#0F766E"),
+        ("Flights", sub["flights_annual_kg"], "#14B8A6"),
+        ("Grid Electricity", sub["grid_annual_kg"], "#0284C7"),
+        ("Cooking Fuel", sub["cooking_annual_kg"], "#38BDF8"),
+        ("Diet", sub["diet_annual_kg"], "#6D28D9"),
+        ("Food Waste", sub["waste_annual_kg"], "#A855F7"),
+        ("Shopping", sub["shopping_annual_kg"], "#D97706"),
+    ]
+    segments_html = "".join(
+        f'<div title="{escape(name)}: {round(val):,} kg/yr" style="width:{(val/total)*100:.2f}%;background:{color};"></div>'
+        for name, val, color in drivers
+        if val > 0
+    )
+    legend_html = "".join(
+        f'<span style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.75rem;">'
+        f'<span style="width:8px;height:8px;border-radius:2px;background:{color};display:inline-block;"></span>'
+        f'{escape(name)} <strong class="ciq-mono">{round(val):,} kg</strong></span>'
+        for name, val, color in drivers
+        if val > 0
+    )
+    st.markdown(
+        f"""
+        <div class="ciq-card-tight" style="margin-top:0.85rem;">
+          <div class="ciq-eyebrow" style="margin-bottom:0.2rem;">Sub-Driver Anatomy</div>
+          <div class="ciq-sub-bar">{segments_html}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:0.75rem 1.15rem;margin-top:0.55rem;">
+            {legend_html}
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_charts(result: dict, simulated: dict, dark_mode: bool) -> None:
@@ -576,7 +730,7 @@ def render_dashboard(result: dict) -> None:
     ai_plan = st.session_state.ai_plan
 
     # Top Header + Action Buttons
-    hdr_col, b1, b2, b3 = st.columns([4.8, 1.5, 1.7, 2.0], vertical_alignment="center")
+    hdr_col, b1, b2, b3 = st.columns([4.8, 1.5, 1.6, 2.1], vertical_alignment="center")
     with hdr_col:
         st.markdown(
             """
@@ -597,14 +751,14 @@ def render_dashboard(result: dict) -> None:
             reset_all()
             st.rerun()
     with b3:
-        report_html = build_action_plan_html(form, result, simulated, ai_plan, unit)
+        pdf_bytes = build_action_plan_pdf(form, result, simulated, ai_plan, unit)
         st.download_button(
-            "Download Action Plan",
-            data=report_html,
-            file_name="CarbonIQ_Action_Plan.html",
-            mime="text/html",
+            "Download PDF Plan",
+            data=pdf_bytes,
+            file_name="CarbonIQ_Action_Plan.pdf",
+            mime="application/pdf",
             width="stretch",
-            key="dl_html_btn",
+            key="dl_pdf_btn",
         )
 
     st.write("")
@@ -622,7 +776,11 @@ def render_dashboard(result: dict) -> None:
     k1, k2, k3, k4 = st.columns(4, gap="medium")
     with k1:
         lbl = "Projected Annual CO₂e" if has_sim else "Total Annual CO₂e"
-        delta_str = f"{abs(paris_delta):.2f}t under Paris 2.0t" if paris_delta <= 0 else f"+{paris_delta:.2f}t vs Paris 2.0t"
+        delta_str = (
+            f"{abs(paris_delta):.2f}t under Paris 2.0t"
+            if paris_delta <= 0
+            else f"+{paris_delta:.2f}t vs Paris 2.0t"
+        )
         st.markdown(
             f"""
             <div class="ciq-card-tight">
@@ -678,7 +836,9 @@ def render_dashboard(result: dict) -> None:
         )
 
     st.write("")
+    render_carbon_ruler(result, simulated)
     render_charts(result, simulated, st.session_state.dark_mode)
+    render_subdriver_strip(result)
     st.write("")
 
     # Interactive "What-If" Simulator
@@ -738,7 +898,6 @@ def render_dashboard(result: dict) -> None:
                     step=10,
                 )
 
-        # Recompute simulated immediately after slider interaction
         simulated = calculate_simulated_footprint(result, sim_state)
         with summary_col:
             st.markdown(
@@ -876,6 +1035,31 @@ def render_dashboard(result: dict) -> None:
             key="dl_txt_btn",
         )
 
+    st.write("")
+    with st.expander("Methodology, Equations & Emission Sources (IPCC / DEFRA / CEA)"):
+        st.markdown(
+            """
+- **Transportation:** `(Weekly km × 52 × Mode Factor) + (Short-Haul Flights × 250 kg) + (Long-Haul Flights × 1,100 kg)`
+- **Home & Utilities:** `(Monthly kWh × 12 × Grid Intensity × Solar Multiplier) + (Cooking Fuel × 12)`
+  - Grid intensity: `0.71 kg/kWh` (India CEA weighted avg when `INR`) or `0.42 kg/kWh` (`USD`).
+  - Bill-to-kWh tariffs: `₹7.50 / kWh` (`INR`) and `$0.16 / kWh` (`USD`).
+- **Lifestyle & Diet:** `Diet Annual Baseline (780–2,550 kg) + Food Waste (65–450 kg) + Shopping (240–1,440 kg)`
+- **Offset & Benchmarks:** `1 mature tree ≈ 21.77 kg CO₂e/yr` | India Avg `2.0 t/yr` | Global Avg `4.7 t/yr` | Paris 2050 Target `2.0 t/yr`.
+            """
+        )
+
+
+def render_footer() -> None:
+    st.markdown(
+        """
+        <div class="ciq-footer">
+          <span><strong>CarbonIQ</strong> &middot; Group 2 (Division A) &middot; Programming for Engineers</span>
+          <span>Standardized IPCC / DEFRA / CEA lifecycle emission factors</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
 
 def main() -> None:
     init_state()
@@ -892,6 +1076,8 @@ def main() -> None:
         render_wizard(live_result)
     else:
         render_dashboard(live_result)
+
+    render_footer()
 
 
 if __name__ == "__main__":
